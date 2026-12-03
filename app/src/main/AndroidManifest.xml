@@ -23,6 +23,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".editor.TaskEditorActivity" android:exported="false" />
+        <activity android:name=".widget.WidgetAppearanceActivity" android:exported="false" />
         <activity
             android:name=".widget.WidgetActionActivity"
             android:excludeFromRecents="true"

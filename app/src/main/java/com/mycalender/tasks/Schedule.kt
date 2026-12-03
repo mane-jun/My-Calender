@@ -37,6 +37,7 @@ data class Task(
     val important: Boolean,
     val completed: Boolean,
     val dueEnd: DueDate? = null,
+    val lastEditedAt: Instant? = null,
 ) {
     fun editable() = EditableFields(title, due, important)
 }
@@ -79,9 +80,14 @@ enum class TaskGroup(val label: String) {
     WITHIN_WEEK("7일 이내"),
     LATER("이후"),
     UNDATED("날짜 미정"),
+    COMPLETED("완료된 리마인더"),
 }
 
-fun groupTasks(tasks: List<Task>, today: LocalDate): List<Pair<TaskGroup, List<Task>>> {
+fun groupTasks(
+    tasks: List<Task>,
+    today: LocalDate,
+    includeCompleted: Boolean = false,
+): List<Pair<TaskGroup, List<Task>>> {
     val tomorrow = today.plusDays(1)
     val weekEnd = today.plusDays(7)
     val ordered = tasks.filterNot { it.completed }
@@ -101,5 +107,15 @@ fun groupTasks(tasks: List<Task>, today: LocalDate): List<Pair<TaskGroup, List<T
             else -> TaskGroup.LATER
         }
     }
-    return TaskGroup.entries.mapNotNull { group -> grouped[group]?.let { group to it } }
+    val sections = TaskGroup.entries.mapNotNull { group -> grouped[group]?.let { group to it } }
+    if (!includeCompleted) return sections
+
+    val completed = tasks.filter { it.completed }.sortedWith(
+        compareBy<Task, Instant?>(nullsLast(reverseOrder())) { it.lastEditedAt }
+            .thenBy(nullsLast(reverseOrder())) { it.due?.date }
+            .thenByDescending { it.due?.time }
+            .thenBy { it.title }
+            .thenBy { it.id },
+    )
+    return if (completed.isEmpty()) sections else sections + (TaskGroup.COMPLETED to completed)
 }

@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
@@ -36,8 +37,18 @@ class NotionApi(private val config: Connection) : TaskGateway {
         require("할 일" in names && "완료" in names) { "노션의 ‘상태’에 ‘할 일’과 ‘완료’ 옵션이 필요해요." }
     }
 
-    override fun listOpen(): List<Task> =
-        query(fieldFilter("상태", "status", "does_not_equal", "완료"))
+    override fun listTasks(): List<Task> = try {
+        query()
+    } catch (_: QueryLimitReached) {
+        val open = query(fieldFilter("상태", "status", "does_not_equal", "완료"))
+        val editedDescending = JSONObject().put("timestamp", "last_edited_time").put("direction", "descending")
+        val completed = query(
+            fieldFilter("상태", "status", "equals", "완료"),
+            sorts = JSONArray().put(editedDescending),
+            maxResults = 100,
+        )
+        (completed + open).distinctBy { it.id }
+    }
 
     override fun findCreated(recordId: String): Task? =
         query(fieldFilter("기록 ID", "rich_text", "equals", recordId)).firstOrNull()
@@ -57,14 +68,20 @@ class NotionApi(private val config: Connection) : TaskGateway {
         "PATCH", "/pages/${notionId(pageId)}", JSONObject().put("properties", patchProperties(changes)),
     ))
 
-    private fun query(filter: JSONObject): List<Task> {
+    private fun query(filter: JSONObject? = null, sorts: JSONArray? = null, maxResults: Int? = null): List<Task> {
         val result = mutableListOf<Task>()
-        val payload = JSONObject().put("filter", filter).put("page_size", 100)
+        val payload = JSONObject().put("page_size", 100)
+        if (filter != null) payload.put("filter", filter)
+        if (sorts != null) payload.put("sorts", sorts)
         val seenCursors = mutableSetOf<String>()
         do {
             val response = request("POST", "/data_sources/${config.dataSourceId}/query", payload)
-            check(response.optJSONObject("request_status")?.optString("type") != "incomplete") {
-                "노션 조회 한도에 도달했어요. 기기의 마지막 목록을 유지합니다."
+            val status = response.optJSONObject("request_status")
+            if (status?.optString("type") == "incomplete") {
+                check(status.optString("incomplete_reason") == "query_result_limit_reached") {
+                    "노션에서 전체 목록을 불러오지 못했어요. 기기의 마지막 목록을 유지합니다."
+                }
+                if (maxResults == null) throw QueryLimitReached()
             }
             val pages = response.getJSONArray("results")
             for (index in 0 until pages.length()) {
@@ -74,6 +91,7 @@ class NotionApi(private val config: Connection) : TaskGateway {
                     result.add(decodeTask(page))
                 }
             }
+            if (maxResults != null && result.size >= maxResults) return result.take(maxResults)
             val more = response.getBoolean("has_more")
             if (more) {
                 val cursor = response.getString("next_cursor")
@@ -83,6 +101,8 @@ class NotionApi(private val config: Connection) : TaskGateway {
         } while (more)
         return result
     }
+
+    private class QueryLimitReached : IllegalStateException("노션 조회 한도에 도달했어요. 기기의 마지막 목록을 유지합니다.")
 
     private fun decodeTask(page: JSONObject): Task {
         val properties = page.getJSONObject("properties")
@@ -100,6 +120,7 @@ class NotionApi(private val config: Connection) : TaskGateway {
             important = properties.getJSONObject("중요").getBoolean("checkbox"),
             completed = properties.getJSONObject("상태").optJSONObject("status")?.optString("name") == "완료",
             dueEnd = end?.let { DueDate.parse(it, zone) },
+            lastEditedAt = Instant.parse(page.getString("last_edited_time")),
         )
     }
 

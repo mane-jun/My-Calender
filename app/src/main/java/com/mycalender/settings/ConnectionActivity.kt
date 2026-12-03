@@ -137,8 +137,9 @@ class ConnectionActivity : ScreenActivity() {
             }, 6)
         }
 
-        if (snapshot.tasks.isEmpty()) root.add(text("표시할 일정이 없어요.", muted = true), 20)
-        for ((group, tasks) in groupTasks(snapshot.tasks, LocalDate.now(seoulZone))) {
+        val sections = groupTasks(snapshot.tasks, LocalDate.now(seoulZone))
+        if (sections.isEmpty()) root.add(text("표시할 일정이 없어요.", muted = true), 20)
+        for ((group, tasks) in sections) {
             root.add(text(group.label, 16f, bold = true), 20)
             for (task in tasks) {
                 root.add(row().apply {

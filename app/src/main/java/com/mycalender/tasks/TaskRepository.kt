@@ -4,7 +4,7 @@ import java.io.IOException
 import java.time.Instant
 
 interface TaskGateway {
-    fun listOpen(): List<Task>
+    fun listTasks(): List<Task>
     fun findCreated(recordId: String): Task?
     fun create(draft: PendingDraft): Task
     fun update(pageId: String, changes: Changes): Task
@@ -43,7 +43,7 @@ class TaskRepository(
 ) {
     fun refresh() {
         try {
-            val tasks = gateway.listOpen()
+            val tasks = gateway.listTasks()
             store.replace(tasks, now())
         } catch (error: Exception) {
             store.noteError(actionError(error))
@@ -76,6 +76,12 @@ class TaskRepository(
     fun update(pageId: String, changes: Changes) {
         if (changes.isEmpty()) return
         store.apply(gateway.update(pageId, changes))
+    }
+
+    fun setCompleted(pageId: String, completed: Boolean) {
+        if (store.snapshot().tasks.any { it.id == pageId && it.completed != completed }) {
+            update(pageId, Changes(completed = completed))
+        }
     }
 
     private fun findSaved(id: String): Task? = try {

@@ -9,7 +9,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import com.mycalender.MyCalenderApp
-import com.mycalender.tasks.Changes
 import com.mycalender.tasks.actionError
 import com.mycalender.widget.ScheduleWidget
 import java.util.concurrent.ConcurrentHashMap
@@ -23,17 +22,16 @@ class RefreshJobService : JobService() {
         val app = application as MyCalenderApp
         app.operations.execute {
             try {
-                if (params.jobId == COMPLETE_JOB) {
+                if (params.jobId == COMPLETION_JOB) {
                     while (running.contains(params)) {
                         val work = params.dequeueWork() ?: break
                         try {
                             val source = work.intent.getStringExtra(SOURCE)
                             val taskId = work.intent.getStringExtra(TASK)
+                            val completed = work.intent.getBooleanExtra(COMPLETED, true)
                             if (source != null && taskId != null && source == app.connection.sourceId()) {
                                 change(app, source) {
-                                    if (app.cache(source).snapshot().tasks.any { it.id == taskId }) {
-                                        app.repository(source).update(taskId, Changes(completed = true))
-                                    }
+                                    app.repository(source).setCompleted(taskId, completed)
                                 }
                             }
                         } finally {
@@ -49,7 +47,7 @@ class RefreshJobService : JobService() {
                 // The scheduler no longer owns this work item.
             } finally {
                 if (running.remove(params)) {
-                    if (params.jobId != COMPLETE_JOB) jobFinished(params, false)
+                    if (params.jobId != COMPLETION_JOB) jobFinished(params, false)
                     ScheduleWidget.render(app)
                 }
             }
@@ -73,9 +71,10 @@ class RefreshJobService : JobService() {
     companion object {
         private const val PERIODIC_JOB = 101
         private const val REFRESH_JOB = 102
-        private const val COMPLETE_JOB = 103
+        private const val COMPLETION_JOB = 103
         private const val SOURCE = "source"
         private const val TASK = "task"
+        private const val COMPLETED = "completed"
 
         fun ensurePeriodic(context: Context) {
             val scheduler = context.getSystemService(JobScheduler::class.java)
@@ -94,10 +93,11 @@ class RefreshJobService : JobService() {
                 JobScheduler.RESULT_SUCCESS
         }
 
-        fun complete(context: Context, source: String, taskId: String): Boolean {
+        fun setCompleted(context: Context, source: String, taskId: String, completed: Boolean): Boolean {
             val scheduler = context.getSystemService(JobScheduler::class.java)
-            val work = JobWorkItem(Intent().putExtra(SOURCE, source).putExtra(TASK, taskId))
-            return scheduler.enqueue(job(context, COMPLETE_JOB).setOverrideDeadline(0).build(), work) ==
+            val work = JobWorkItem(Intent().putExtra(SOURCE, source).putExtra(TASK, taskId)
+                .putExtra(COMPLETED, completed))
+            return scheduler.enqueue(job(context, COMPLETION_JOB).setOverrideDeadline(0).build(), work) ==
                 JobScheduler.RESULT_SUCCESS
         }
 

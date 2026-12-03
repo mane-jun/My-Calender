@@ -6,9 +6,17 @@
     <color name="card">#233247</color>
     <color name="foreground">#F1F5FC</color>
     <color name="muted">#B7C7D9</color>
+    <color name="completed_reminder">#8E9FB2</color>
     <color name="accent">#A1D4F2</color>
     <color name="on_accent">#101F2A</color>
     <color name="star">#F3CC77</color>
+    <color name="widget_light_surface">#F4F7FC</color>
+    <color name="widget_light_foreground">#172638</color>
+    <color name="widget_light_muted">#40566D</color>
+    <color name="widget_light_accent">#215680</color>
+    <color name="widget_light_card">#DCEAF8</color>
+    <color name="widget_light_completed">#586C84</color>
+    <color name="widget_light_star">#865B0B</color>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">@color/accent</item>

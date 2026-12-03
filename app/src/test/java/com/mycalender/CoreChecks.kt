@@ -1,6 +1,8 @@
 package com.mycalender
 
 import com.mycalender.tasks.*
+import com.mycalender.widget.WidgetAppearance
+import com.mycalender.widget.WidgetTheme
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
@@ -18,7 +20,7 @@ private class MemoryStore : TaskStore {
     override fun replace(tasks: List<Task>, time: Instant) { state = Snapshot(tasks, time) }
     override fun noteError(error: String?) { state = state.copy(error = error) }
     override fun apply(task: Task) {
-        state = state.copy(tasks = (state.tasks.filterNot { it.id == task.id } + task).filterNot { it.completed })
+        state = state.copy(tasks = state.tasks.filterNot { it.id == task.id } + task)
     }
     override fun draft(id: String) = drafts[id]
     override fun drafts() = drafts.values.toList()
@@ -30,14 +32,16 @@ private class TestGateway : TaskGateway {
     var created: Task? = null
     var postCount = 0
     var queries = 0
+    var updateCount = 0
+    var listed = listOf(task("downloaded"))
     var failRefresh = false
     var lookupFails = false
     var rejectUpdate = false
     var rejectLookup = false
     var commitBeforeTimeout = true
-    override fun listOpen(): List<Task> {
+    override fun listTasks(): List<Task> {
         if (failRefresh) throw IOException("disconnected")
-        return listOf(task("downloaded"))
+        return listed
     }
     override fun findCreated(recordId: String): Task? {
         queries++
@@ -51,9 +55,10 @@ private class TestGateway : TaskGateway {
         throw IOException("response lost")
     }
     override fun update(pageId: String, changes: Changes): Task {
-        check(changes.completed == true && changes.title == null && !changes.setDue)
+        check(changes == Changes(completed = changes.completed) && changes.completed != null)
+        updateCount++
         if (rejectUpdate) throw IOException("disconnected")
-        return task(pageId).copy(completed = true)
+        return listed.single { it.id == pageId }.copy(completed = changes.completed)
     }
 }
 
@@ -62,7 +67,10 @@ fun main() {
         task("later", due(8)), task("missing"), task("late", due(0, LocalTime.of(23, 59))),
         task("all day", due(0)), task("tomorrow", due(1)), task("last", due(7)), task("past", due(-1)),
     ), today)
-    check(groupResult.map { it.first } == TaskGroup.entries)
+    check(groupResult.map { it.first } == listOf(
+        TaskGroup.OVERDUE, TaskGroup.TODAY, TaskGroup.TOMORROW,
+        TaskGroup.WITHIN_WEEK, TaskGroup.LATER, TaskGroup.UNDATED,
+    ))
     check(groupResult[1].second.map { it.id } == listOf("all day", "late"))
     check(groupResult[3].second.single().id == "last")
     check(groupResult[4].second.single().id == "later")
@@ -102,15 +110,68 @@ fun main() {
     check((runCatching { repo.create(unauthorized) }.exceptionOrNull() as? NotionRejected)?.status == 403)
     check(gateway.postCount == 2 && store.draft(unauthorized.id)?.attempted == false)
 
-    gateway.rejectUpdate = true
-    check(runCatching { repo.update("downloaded", Changes(completed = true)) }.isFailure)
-    check(store.snapshot().tasks.any { it.id == "downloaded" })
-    gateway.rejectUpdate = false
-    repo.update("downloaded", Changes(completed = true))
-    check(store.snapshot().tasks.none { it.id == "downloaded" })
+    checkCompletionAndRestore()
 
     val before = EditableFields("원래 제목", due(1), true)
     check(Changes.between(before, before.copy(title = "변경")) == Changes(title = "변경"))
     check(Changes.between(before, before.copy(due = null)) == Changes(setDue = true))
+    checkWidgetAppearance()
     println("All My-Calender core checks passed.")
+}
+
+private fun checkWidgetAppearance() {
+    val defaults = WidgetAppearance()
+    check(defaults.theme == WidgetTheme.DARK)
+    check(defaults.backgroundAlpha == 255)
+    check(defaults.dateSize == 12 && defaults.dateHeadingSize == 14 && defaults.titleSize == 15)
+
+    val customized = defaults.copy(theme = WidgetTheme.LIGHT, transparency = 50, dateSize = 21, titleSize = 17)
+    check(customized.bounded() == customized)
+    check(customized.backgroundAlpha == 128 && customized.dateHeadingSize == 23)
+    check(customized.copy(transparency = 100, dateSize = 0, titleSize = 99).bounded() ==
+        WidgetAppearance(WidgetTheme.LIGHT, transparency = 80, dateSize = 10, titleSize = 26))
+    check(WidgetAppearance(transparency = 80).backgroundAlpha == 51)
+}
+
+private fun checkCompletionAndRestore() {
+    val open = task("downloaded", due(0))
+    val previouslyCompleted = task("old-completed", due(2)).copy(
+        completed = true, lastEditedAt = timestamp.minusSeconds(600),
+    )
+    val justCompleted = task("recent-completed", due(-7)).copy(completed = true, lastEditedAt = timestamp)
+    val store = MemoryStore()
+    val gateway = TestGateway().apply { listed = listOf(previouslyCompleted, open, justCompleted) }
+    val repo = TaskRepository(gateway, store) { timestamp }
+    repo.refresh()
+
+    val tasks = store.snapshot().tasks
+    check(groupTasks(tasks, today).single().second == listOf(open))
+    check(groupTasks(tasks, today, includeCompleted = true) == listOf(
+        TaskGroup.TODAY to listOf(open),
+        TaskGroup.COMPLETED to listOf(justCompleted, previouslyCompleted),
+    ))
+    check(groupTasks(listOf(justCompleted), today, includeCompleted = true).single().first == TaskGroup.COMPLETED)
+    check(groupTasks(emptyList(), today, includeCompleted = true).isEmpty())
+
+    gateway.rejectUpdate = true
+    check(runCatching { repo.setCompleted(open.id, true) }.isFailure)
+    check(store.snapshot().tasks.single { it.id == open.id } == open)
+
+    gateway.rejectUpdate = false
+    repo.setCompleted(open.id, true)
+    check(store.snapshot().tasks.single { it.id == open.id }.completed)
+    repo.setCompleted(open.id, true)
+    check(gateway.updateCount == 2)
+
+    gateway.rejectUpdate = true
+    check(runCatching { repo.setCompleted(open.id, false) }.isFailure)
+    check(store.snapshot().tasks.single { it.id == open.id }.completed)
+
+    gateway.rejectUpdate = false
+    repo.setCompleted(open.id, false)
+    repo.setCompleted(open.id, false)
+    check(gateway.updateCount == 4)
+    val restored = store.snapshot().tasks
+    check(groupTasks(restored, today).single().second == listOf(open))
+    check(groupTasks(restored, today, includeCompleted = true).last().second == listOf(justCompleted, previouslyCompleted))
 }

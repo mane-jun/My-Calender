@@ -7,12 +7,13 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.time.Instant
 
-class TaskDatabase(context: Context) : SQLiteOpenHelper(context, "schedule.db", null, 1) {
+class TaskDatabase(context: Context) : SQLiteOpenHelper(context, "schedule.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
             CREATE TABLE tasks (
                 source TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, due TEXT, due_end TEXT,
-                important INTEGER NOT NULL, PRIMARY KEY (source, id)
+                important INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0, last_edited INTEGER,
+                PRIMARY KEY (source, id)
             )
         """.trimIndent())
         db.execSQL("CREATE TABLE sync (source TEXT PRIMARY KEY NOT NULL, updated INTEGER, error TEXT)")
@@ -24,8 +25,12 @@ class TaskDatabase(context: Context) : SQLiteOpenHelper(context, "schedule.db", 
         """.trimIndent())
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
-        error("이 데이터베이스 버전은 업그레이드를 지원하지 않아요.")
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN completed INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN last_edited INTEGER")
+        }
+    }
 }
 
 class TaskCache(private val database: TaskDatabase, private val source: String) : TaskStore {
@@ -34,7 +39,9 @@ class TaskCache(private val database: TaskDatabase, private val source: String) 
             buildList {
                 while (rows.moveToNext()) add(Task(
                     rows.string("id")!!, rows.string("title")!!, rows.string("due")?.let(DueDate::parse),
-                    rows.flag("important"), completed = false, dueEnd = rows.string("due_end")?.let(DueDate::parse),
+                    rows.flag("important"), completed = rows.flag("completed"),
+                    dueEnd = rows.string("due_end")?.let(DueDate::parse),
+                    lastEditedAt = rows.string("last_edited")?.toLong()?.let(Instant::ofEpochMilli),
                 ))
             }
         }
@@ -47,7 +54,7 @@ class TaskCache(private val database: TaskDatabase, private val source: String) 
     override fun replace(tasks: List<Task>, time: Instant) {
         database.writableDatabase.inTransaction {
             delete("tasks", "source = ?", arrayOf(source))
-            for (task in tasks) if (!task.completed) saveTask(task)
+            for (task in tasks) saveTask(task)
             upsert("sync", ContentValues().apply {
                 put("source", source)
                 put("updated", time.toEpochMilli())
@@ -67,9 +74,7 @@ class TaskCache(private val database: TaskDatabase, private val source: String) 
     }
 
     override fun apply(task: Task) {
-        val db = database.writableDatabase
-        if (task.completed) db.delete("tasks", "source = ? AND id = ?", arrayOf(source, task.id))
-        else db.saveTask(task)
+        database.writableDatabase.saveTask(task)
     }
 
     override fun draft(id: String): PendingDraft? = database.readableDatabase.query(
@@ -92,6 +97,8 @@ class TaskCache(private val database: TaskDatabase, private val source: String) 
 
     private fun SQLiteDatabase.saveTask(task: Task) = upsert("tasks", values(task.id, task.editable()).apply {
         put("due_end", task.dueEnd?.forNotion())
+        put("completed", task.completed)
+        put("last_edited", task.lastEditedAt?.toEpochMilli())
     })
 
     private fun values(id: String, fields: EditableFields) = ContentValues().apply {

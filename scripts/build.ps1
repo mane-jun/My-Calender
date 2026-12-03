@@ -31,6 +31,7 @@ $main = Join-Path $root 'app\src\main'
 $test = Join-Path $root 'app\src\test\java\com\mycalender\CoreChecks.kt'
 $core = (Get-ChildItem -LiteralPath (Join-Path $main 'java\com\mycalender\tasks') -File |
     Where-Object Name -In 'Schedule.kt','TaskRepository.kt').FullName
+$core += Join-Path $main 'java\com\mycalender\widget\WidgetAppearance.kt'
 $checks = Join-Path $output 'core-checks.jar'
 Invoke-Checked $java (@('-cp', $kotlinCompiler, $compilerEntry, '-kotlin-home', $kotlin,
     '-jvm-target', '1.8', '-d', $checks) + $core + $test)
