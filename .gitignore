@@ -1,5 +1,7 @@
 /build/
 /app/build/
+/windows/**/bin/
+/windows/**/obj/
 /.gradle/
 /.idea/
 /local.properties
